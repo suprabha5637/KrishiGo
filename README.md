@@ -1,5 +1,3 @@
-Copy **everything below** directly into your `README.md`. Do **not** copy any extra backticks before or after it.
-
 <div align="center">
 
 # 🌾 KrishiGo
