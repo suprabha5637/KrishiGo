@@ -15,7 +15,6 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "http://localhost:5173",
         "http://127.0.0.1:5173",
-        "*"
     ]
 
     DATABASE_URL: str = os.getenv(
@@ -23,9 +22,9 @@ class Settings(BaseSettings):
         "sqlite+aiosqlite:///./krishigo.db"
     )
 
-    JWT_SECRET: str = os.getenv("JWT_SECRET", "krishigo-super-secure-production-jwt-secret-key-2026")
+    JWT_SECRET: str
     JWT_ALGORITHM: str = "HS256"
-    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
     WEATHER_API_KEY: str = os.getenv("WEATHER_API_KEY", "")
