@@ -4,6 +4,9 @@ from backend.app.core.config import settings
 
 # If postgres URL without asyncpg, adapt it
 db_url = settings.DATABASE_URL
+
+
+
 if db_url.startswith("postgresql://"):
     db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
@@ -32,3 +35,7 @@ async def get_db():
             yield session
         finally:
             await session.close()
+
+async def create_tables():
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)

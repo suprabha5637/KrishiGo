@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from typing import Optional
 from backend.app.core.database import get_db
+from backend.app.core.dependencies import get_current_user
 from backend.app.core.security import hash_password, verify_password, create_access_token, decode_access_token
 from backend.app.models.all_models import User, Address, FarmerProfile, Farm, FarmField
 from backend.app.schemas.all_schemas import (
@@ -94,24 +95,61 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
         }
     }
 
+
 @router.post("/login", response_model=TokenResponse)
-async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
+async def login(
+    req: LoginRequest,
+    db: AsyncSession = Depends(get_db)
+):
     user = None
+
+    # Find user using email
     if req.email:
-        res = await db.execute(select(User).where(User.email == req.email))
-        user = res.scalar_one_or_none()
+        result = await db.execute(
+            select(User).where(User.email == req.email)
+        )
+        user = result.scalar_one_or_none()
+
+    # Or find user using phone
     elif req.phone:
-        res = await db.execute(select(User).where(User.phone == req.phone))
-        user = res.scalar_one_or_none()
+        result = await db.execute(
+            select(User).where(User.phone == req.phone)
+        )
+        user = result.scalar_one_or_none()
 
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide email or phone"
+        )
+
+    # Check whether the user exists
     if not user:
-        # Fallback to default user in demo mode
-        res = await db.execute(select(User).where(User.email == "user@krishigo.com"))
-        user = res.scalar_one_or_none()
-        if not user:
-            raise HTTPException(status_code=401, detail="Invalid credentials")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email/phone or password"
+        )
 
-    token = create_access_token({"sub": str(user.id), "email": user.email, "is_farmer": user.is_farmer})
+    # Check password
+    if not req.password or not user.hashed_password:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email/phone or password"
+        )
+
+    if not verify_password(req.password, user.hashed_password):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email/phone or password"
+        )
+
+    # Generate JWT token
+    token = create_access_token({
+        "sub": str(user.id),
+        "email": user.email,
+        "is_farmer": user.is_farmer
+    })
+
     return {
         "access_token": token,
         "token_type": "bearer",
@@ -125,6 +163,7 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
             "wallet_balance": user.wallet_balance
         }
     }
+
 
 @router.post("/phone-otp")
 async def send_phone_otp(req: PhoneOtpRequest):
@@ -186,60 +225,83 @@ async def verify_otp(req: VerifyOtpRequest, db: AsyncSession = Depends(get_db)):
         }
     }
 
+
 @router.get("/me")
-async def get_me(db: AsyncSession = Depends(get_db)):
-    # Returns default demo user or current session user
-    res = await db.execute(select(User).where(User.email == "user@krishigo.com"))
-    user = res.scalar_one_or_none()
-    if not user:
-        res2 = await db.execute(select(User))
-        user = res2.scalars().first()
-
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
-
+async def get_me(
+    current_user: User = Depends(get_current_user)
+):
     return {
-        "id": user.id,
-        "name": user.name,
-        "email": user.email,
-        "phone": user.phone,
-        "is_farmer": user.is_farmer,
-        "is_admin": user.is_admin,
-        "wallet_balance": user.wallet_balance
+        "id": current_user.id,
+        "name": current_user.name,
+        "email": current_user.email,
+        "phone": current_user.phone,
+        "is_farmer": current_user.is_farmer,
+        "is_admin": current_user.is_admin,
+        "wallet_balance": current_user.wallet_balance
     }
 
+
+
 @router.post("/become-farmer")
-async def become_farmer(db: AsyncSession = Depends(get_db)):
-    res = await db.execute(select(User).where(User.email == "user@krishigo.com"))
-    user = res.scalar_one_or_none()
-    if not user:
-        res = await db.execute(select(User))
-        user = res.scalars().first()
+async def become_farmer(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    if current_user.is_farmer:
+        return {
+            "message": "User is already registered as a farmer",
+            "is_farmer": True
+        }
 
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    current_user.is_farmer = True
 
-    user.is_farmer = True
+    fp = FarmerProfile(
+        user_id=current_user.id,
+        display_name=current_user.name
+    )
 
-    # Ensure profile and farm exist
-    fp_check = await db.execute(select(FarmerProfile).where(FarmerProfile.user_id == user.id))
-    fp = fp_check.scalar_one_or_none()
-    if not fp:
-        fp = FarmerProfile(user_id=user.id, display_name=user.name)
-        db.add(fp)
-        await db.flush()
+    db.add(fp)
+    await db.flush()
 
-        farm = Farm(farmer_id=fp.id, farm_name="Siliguri Smart Farm", total_area=2.5)
-        db.add(farm)
-        await db.flush()
+    farm = Farm(
+        farmer_id=fp.id,
+        farm_name=f"{current_user.name}'s Farm",
+        total_area=2.5
+    )
 
-        f1 = FarmField(farm_id=farm.id, field_name="Field 1", area=1.0, current_crop="Tomato")
-        f2 = FarmField(farm_id=farm.id, field_name="Field 2", area=0.8, current_crop="Potato")
-        f3 = FarmField(farm_id=farm.id, field_name="Field 3", area=0.7, current_crop="Mustard")
-        db.add_all([f1, f2, f3])
+    db.add(farm)
+    await db.flush()
+
+    fields = [
+        FarmField(
+            farm_id=farm.id,
+            field_name="Field 1",
+            area=1.0,
+            current_crop="Tomato"
+        ),
+        FarmField(
+            farm_id=farm.id,
+            field_name="Field 2",
+            area=0.8,
+            current_crop="Potato"
+        ),
+        FarmField(
+            farm_id=farm.id,
+            field_name="Field 3",
+            area=0.7,
+            current_crop="Mustard"
+        )
+    ]
+
+    db.add_all(fields)
 
     await db.commit()
-    return {"message": "Successfully upgraded to Farmer", "is_farmer": True}
+
+    return {
+        "message": "Successfully upgraded to Farmer",
+        "is_farmer": True
+    }
+
 
 import firebase_admin
 from firebase_admin import credentials, auth as firebase_auth

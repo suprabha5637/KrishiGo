@@ -1,5 +1,5 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Text, JSON, ForeignKey
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Text, JSON, ForeignKey, Index, text
 from sqlalchemy.orm import relationship
 from backend.app.core.database import Base
 
@@ -15,6 +15,7 @@ class User(Base):
     is_farmer = Column(Boolean, default=False)
     is_admin = Column(Boolean, default=False)
     wallet_balance = Column(Float, default=848.0)
+    is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
@@ -72,6 +73,7 @@ class Product(Base):
     description = Column(Text, nullable=True)
     images = Column(JSON, default=list)
     stock = Column(Integer, default=100)
+    is_active = Column(Boolean, default=True, nullable=False)
     sku = Column(String(50), unique=True, index=True)
     source_type = Column(String(50), default="FARMER") # FARMER, SEED, SUPPLIER
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
@@ -80,6 +82,16 @@ class Product(Base):
 
 class CartItem(Base):
     __tablename__ = "cart_items"
+
+    __table_args__ = (
+        Index(
+            "uq_cart_items_user_product",
+            "user_id",
+            "product_id",
+            unique=True
+        ),
+    )
+
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), index=True)
     product_id = Column(Integer, ForeignKey("products.id"), index=True)
@@ -108,6 +120,12 @@ class Order(Base):
 
     user = relationship("User", back_populates="orders")
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
+    tracking_events = relationship(
+        "OrderTracking",
+        back_populates="order",
+        cascade="all, delete-orphan",
+        order_by="OrderTracking.created_at"
+    )
 
 class OrderItem(Base):
     __tablename__ = "order_items"
@@ -122,8 +140,60 @@ class OrderItem(Base):
 
     order = relationship("Order", back_populates="items")
 
+class OrderTracking(Base):
+    __tablename__ = "order_tracking"
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    order_id = Column(
+        Integer,
+        ForeignKey("orders.id"),
+        index=True
+    )
+
+    status = Column(String(50), nullable=False)
+
+    message = Column(String(255), nullable=True)
+
+    updated_by_user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=True
+    )
+
+    created_at = Column(
+        DateTime,
+        default=datetime.datetime.utcnow
+    )
+
+    order = relationship(
+        "Order",
+        back_populates="tracking_events"
+    )
+
 class WalletTransaction(Base):
     __tablename__ = "wallet_transactions"
+
+    __table_args__ = (
+        Index(
+            "uq_wallet_transactions_debit_refund",
+            "user_id",
+            "reference_id",
+            "transaction_type",
+            unique=True,
+            sqlite_where=text(
+                "transaction_type IN ('DEBIT', 'REFUND') "
+                "AND reference_id IS NOT NULL "
+                "AND TRIM(reference_id) != ''"
+            ),
+            postgresql_where=text(
+                "transaction_type IN ('DEBIT', 'REFUND') "
+                "AND reference_id IS NOT NULL "
+                "AND TRIM(reference_id) != ''"
+            )
+        ),
+    )
+
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), index=True)
     amount = Column(Float)
@@ -133,6 +203,90 @@ class WalletTransaction(Base):
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
 
     user = relationship("User", back_populates="wallet_transactions")
+
+
+class PaymentTransaction(Base):
+    __tablename__ = "payment_transactions"
+
+    __table_args__ = (
+        Index(
+            "uq_payment_transactions_order_id",
+            "order_id",
+            unique=True
+        ),
+        Index(
+            "uq_payment_transactions_refund_reference",
+            "refund_reference",
+            unique=True
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+
+    order_id = Column(
+        Integer,
+        ForeignKey("orders.id"),
+        index=True,
+        nullable=False
+    )
+
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        index=True,
+        nullable=False
+    )
+
+    payment_method = Column(String(50), nullable=False)
+
+    amount = Column(Float, nullable=False)
+
+    # PENDING, VERIFIED, FAILED, REFUNDED
+    status = Column(
+        String(50),
+        default="PENDING",
+        nullable=False
+    )
+
+    # External UPI/payment reference, assigned after verification
+    transaction_reference = Column(
+        String(150),
+        unique=True,
+        nullable=True,
+        index=True
+    )
+
+    verified_by_user_id = Column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=True
+    )
+
+    verified_at = Column(
+        DateTime,
+        nullable=True
+    )
+
+    refund_reference = Column(
+        String(150),
+        nullable=True
+    )
+
+    refund_amount = Column(
+        Float,
+        default=0.0
+    )
+
+    refunded_at = Column(
+        DateTime,
+        nullable=True
+    )
+
+    created_at = Column(
+        DateTime,
+        default=datetime.datetime.utcnow
+    )
+
 
 # ==================== FARMER INTELLIGENCE MODELS ====================
 

@@ -1,6 +1,9 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from backend.app.core.config import settings
+from backend.app.core.database import create_tables
+import backend.app.models.all_models
+
 from backend.app.api.v1.auth import router as auth_router
 from backend.app.api.v1.commerce import router as commerce_router
 from backend.app.api.v1.farmer import router as farmer_router
@@ -13,6 +16,11 @@ app = FastAPI(
     version="1.0.0",
     description="KrishiGo Ultimate Full-Stack AI Commerce + Farmer Intelligence Platform API"
 )
+
+# Create database tables when application starts
+@app.on_event("startup")
+async def startup_event():
+    await create_tables()
 
 # CORS
 app.add_middleware(
