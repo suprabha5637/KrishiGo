@@ -1,3 +1,4 @@
+
 from typing import List, Optional, Any, Dict
 from pydantic import BaseModel, Field
 
@@ -36,12 +37,15 @@ class UserUpdate(BaseModel):
     phone: Optional[str] = None
     is_farmer: Optional[bool] = None
 
+
 class CartItemCreate(BaseModel):
     product_id: int
-    quantity: int = 1
+    quantity: int = Field(default=1, ge=1)
+
 
 class CartItemUpdate(BaseModel):
-    quantity: int
+    quantity: int = Field(ge=1)
+
 
 class OrderCreate(BaseModel):
     delivery_address: Dict[str, Any]
